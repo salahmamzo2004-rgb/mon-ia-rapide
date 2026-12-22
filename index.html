@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mon IA rapide — Mosalahle Geek</title>
+<style>
+  :root{
+    --bg:#f7f7f8; --panel:#ffffff; --text:#1a1a1a; --muted:#6b6b70;
+    --border:#e3e3e6; --accent:#2563eb; --accent-text:#ffffff;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#121214; --panel:#1c1c1f; --text:#f0f0f1;
+      --muted:#9a9aa0; --border:#2e2e33; --accent:#3b82f6; --accent-text:#ffffff;
+      color-scheme: dark;
+    }
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+    display:flex; align-items:center; justify-content:center;
+  }
+  .hint{ max-width:480px; text-align:center; padding:32px; color:var(--muted); line-height:1.5; }
+  .hint kbd{ background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:2px 8px; font-size:0.9em; color:var(--text); }
+  .overlay{ position:fixed; inset:0; background:rgba(0,0,0,0.35); display:none; align-items:flex-start; justify-content:center; padding-top:12vh; z-index:50; }
+  .overlay.open{ display:flex; }
+  .panel{ width:min(560px,92vw); background:var(--panel); border:1px solid var(--border); border-radius:14px; box-shadow:0 20px 60px rgba(0,0,0,0.25); overflow:hidden; max-height:70vh; display:flex; flex-direction:column; }
+  .inputRow{ display:flex; align-items:center; border-bottom:1px solid var(--border); padding:10px 14px; gap:10px; }
+  .inputRow span{ color:var(--muted); }
+  #q{ flex:1; border:none; outline:none; background:transparent; color:var(--text); font-size:16px; padding:8px 0; }
+  .close{ border:none; background:transparent; color:var(--muted); cursor:pointer; font-size:18px; padding:4px 8px; border-radius:6px; }
+  .close:hover{ background:var(--border); }
+  .fab{ position:fixed; right:20px; bottom:calc(20px + env(safe-area-inset-bottom,0px)); width:56px; height:56px; border-radius:50%; border:none; background:var(--accent); color:var(--accent-text); font-size:22px; box-shadow:0 8px 20px rgba(0,0,0,0.25); cursor:pointer; z-index:40; }
+  .answer{ padding:14px; overflow-y:auto; white-space:pre-wrap; line-height:1.5; font-size:14.5px; display:flex; flex-direction:column; gap:14px; }
+  .answer.empty{ color:var(--muted); display:block; }
+  .turn{ border-bottom:1px dashed var(--border); padding-bottom:10px; }
+  .turn:last-child{ border-bottom:none; padding-bottom:0; }
+  .turn .q{ color:var(--muted); font-size:13px; margin-bottom:4px; }
+  .copyBtn{ border:1px solid var(--border); background:var(--panel); color:var(--muted); cursor:pointer; font-size:11px; padding:2px 8px; border-radius:6px; margin-top:6px; }
+  .copyBtn:hover{ background:var(--border); }
+  .footer{ padding:6px 14px 10px; font-size:12px; color:var(--muted); display:flex; justify-content:space-between; align-items:center; }
+</style>
+</head>
+<body>
+
+<div class="hint">
+  <div style="font-size:22px; font-weight:700; margin-bottom:6px; color:var(--text);">Bienvenue sur l'univers de Mosalahle Geek</div>
+  <div style="margin-bottom:18px;">Appuie sur <kbd>Ctrl</kbd> + <kbd>K</kbd> (ou <kbd>Cmd</kbd> + <kbd>K</kbd> sur Mac) pour ouvrir l'assistant.</div>
+  Connexion internet obligatoire, pour le texte comme pour les images. Jusqu'à 3 images par question. Vidéo : seule une image extraite de la vidéo est analysée (vidéos de 30s max).<br>
+  Sur mobile : utilise le bouton rond en bas à droite.
+</div>
+
+<button class="fab" id="fabBtn" title="Ouvrir l'assistant">›</button>
+
+<div class="overlay" id="overlay">
+  <div class="panel">
+    <div class="inputRow">
+      <span>›</span>
+      <input id="q" type="text" placeholder="Pose ta question, ou ajoute image(s)/vidéo..." autocomplete="off">
+      <button class="close" id="imgBtn" title="Ajouter image(s) ou une vidéo (max 3 images)">📷</button>
+      <input type="file" id="imgInput" accept="image/*,video/*" multiple style="display:none">
+      <button class="close" id="closeBtn" title="Fermer (Echap)">✕</button>
+    </div>
+    <div id="imgPreviewRow" style="display:none; padding:8px 14px; border-bottom:1px solid var(--border); align-items:center; gap:8px; flex-wrap:wrap;"></div>
+    <div id="videoNote" style="display:none; padding:0 14px 8px; font-size:12px; color:var(--muted);">Vidéo : une seule image extraite (milieu de la vidéo) est envoyée à l'analyse — pas le mouvement ni le son.</div>
+    <canvas id="frameCanvas" style="display:none;"></canvas>
+    <div class="answer empty" id="answer">La réponse apparaîtra ici...</div>
+    <div class="footer">
+      <span>Entrée pour envoyer</span>
+      <button class="copyBtn" id="clearBtn" title="Effacer l'historique">Effacer l'historique</button>
+      <span>Echap pour fermer</span>
+    </div>
+  </div>
+</div>
+
+<script>
+const MAX_IMAGES = 3;
+const MAX_VIDEO_SECONDS = 30;
+let attachedImages = []; // Blobs
+const imgBtn = document.getElementById('imgBtn');
+const imgInput = document.getElementById('imgInput');
+const imgPreviewRow = document.getElementById('imgPreviewRow');
+const videoNote = document.getElementById('videoNote');
+const frameCanvas = document.getElementById('frameCanvas');
+
+function renderPreviews(){
+  imgPreviewRow.innerHTML = '';
+  if (attachedImages.length === 0){ imgPreviewRow.style.display = 'none'; return; }
+  imgPreviewRow.style.display = 'flex';
+  attachedImages.forEach((blob, idx) => {
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'position:relative; display:inline-block;';
+    const im = document.createElement('img');
+    im.src = URL.createObjectURL(blob);
+    im.style.cssText = 'max-height:56px; max-width:90px; border-radius:6px; display:block;';
+    const rm = document.createElement('button');
+    rm.textContent = '✕';
+    rm.className = 'close';
+    rm.style.cssText = 'position:absolute; top:-8px; right:-8px; background:var(--panel); border:1px solid var(--border); border-radius:50%; width:20px; height:20px; font-size:11px; padding:0; line-height:1;';
+    rm.addEventListener('click', () => { attachedImages.splice(idx,1); renderPreviews(); });
+    wrap.appendChild(im); wrap.appendChild(rm);
+    imgPreviewRow.appendChild(wrap);
+  });
+}
+
+function extractVideoFrame(file){
+  return new Promise((resolve, reject) => {
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.muted = true;
+    video.src = URL.createObjectURL(file);
+    video.addEventListener('loadedmetadata', () => {
+      if (video.duration > MAX_VIDEO_SECONDS){
+        reject(new Error('Vidéo trop longue (max ' + MAX_VIDEO_SECONDS + 's).'));
+        return;
+      }
+      video.currentTime = Math.min(video.duration / 2, video.duration - 0.05);
+    });
+    video.addEventListener('seeked', () => {
+      frameCanvas.width = video.videoWidth;
+      frameCanvas.height = video.videoHeight;
+      const ctx = frameCanvas.getContext('2d');
+      ctx.drawImage(video, 0, 0);
+      frameCanvas.toBlob((blob) => {
+        URL.revokeObjectURL(video.src);
+        if (blob) resolve(blob); else reject(new Error("Extraction d'image impossible."));
+      }, 'image/jpeg', 0.85);
+    });
+    video.addEventListener('error', () => reject(new Error('Vidéo illisible.')));
+  });
+}
+
+imgBtn.addEventListener('click', () => imgInput.click());
+imgInput.addEventListener('change', async () => {
+  videoNote.style.display = 'none';
+  const files = Array.from(imgInput.files || []);
+  for (const file of files){
+    if (attachedImages.length >= MAX_IMAGES){
+      pushSystemMessage('Maximum ' + MAX_IMAGES + ' images par question.');
+      break;
+    }
+    if (file.type.startsWith('video/')){
+      try{
+        const frame = await extractVideoFrame(file);
+        attachedImages.push(frame);
+        videoNote.style.display = 'block';
+      }catch(err){
+        pushSystemMessage('Erreur vidéo : ' + err.message);
+      }
+    } else if (file.type.startsWith('image/')){
+      attachedImages.push(file);
+    }
+  }
+  imgInput.value = '';
+  renderPreviews();
+});
+
+const overlay = document.getElementById('overlay');
+const input = document.getElementById('q');
+const answerBox = document.getElementById('answer');
+const closeBtn = document.getElementById('closeBtn');
+const clearBtn = document.getElementById('clearBtn');
+let history = [];
+
+function pushSystemMessage(msg){
+  history.push({ question: '(info)', answer: msg });
+  renderHistory();
+}
+
+function renderHistory(){
+  if (history.length === 0){
+    answerBox.innerHTML = '';
+    answerBox.textContent = 'La réponse apparaîtra ici...';
+    answerBox.classList.add('empty');
+    return;
+  }
+  answerBox.classList.remove('empty');
+  answerBox.innerHTML = '';
+  history.forEach((turn) => {
+    const div = document.createElement('div');
+    div.className = 'turn';
+    const q = document.createElement('div');
+    q.className = 'q';
+    q.textContent = '› ' + turn.question;
+    const a = document.createElement('div');
+    a.textContent = turn.answer;
+    div.appendChild(q); div.appendChild(a);
+    if (turn.answer && turn.answer !== 'Réflexion...'){
+      const cp = document.createElement('button');
+      cp.className = 'copyBtn';
+      cp.textContent = 'Copier';
+      cp.addEventListener('click', () => {
+        navigator.clipboard.writeText(turn.answer).then(() => {
+          cp.textContent = 'Copié !';
+          setTimeout(() => { cp.textContent = 'Copier'; }, 1200);
+        });
+      });
+      div.appendChild(cp);
+    }
+    answerBox.appendChild(div);
+  });
+  answerBox.scrollTop = answerBox.scrollHeight;
+}
+
+clearBtn.addEventListener('click', () => { history = []; renderHistory(); });
+
+function openOverlay(){
+  overlay.classList.add('open');
+  input.value = '';
+  attachedImages = [];
+  imgInput.value = '';
+  renderPreviews();
+  videoNote.style.display = 'none';
+  renderHistory();
+  setTimeout(() => input.focus(), 0);
+}
+function closeOverlay(){ overlay.classList.remove('open'); }
+
+document.addEventListener('keydown', (e) => {
+  const isOpenShortcut = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k';
+  if (isOpenShortcut){
+    e.preventDefault();
+    overlay.classList.contains('open') ? closeOverlay() : openOverlay();
+    return;
+  }
+  if (e.key === 'Escape' && overlay.classList.contains('open')) closeOverlay();
+});
+closeBtn.addEventListener('click', closeOverlay);
+document.getElementById('fabBtn').addEventListener('click', openOverlay);
+overlay.addEventListener('click', (e) => { if (e.target === overlay) closeOverlay(); });
+
+function blobToBase64(blob){
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(',')[1]);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function ask(){
+  const question = input.value.trim();
+  if (!question && attachedImages.length === 0) return;
+
+  const turn = { question: question || '(visuel envoyé)', answer: 'Réflexion...' };
+  history.push(turn);
+  input.value = '';
+  renderHistory();
+
+  try{
+    const images = [];
+    for (const blob of attachedImages){
+      const data = await blobToBase64(blob);
+      images.push({ data, mediaType: blob.type || 'image/jpeg' });
+    }
+
+    const response = await fetch('/api/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, images })
+    });
+    const result = await response.json();
+    turn.answer = result.text || result.error || '(pas de réponse)';
+  }catch(err){
+    turn.answer = 'Erreur : ' + (err && err.message ? err.message : 'inconnue');
+  }
+
+  attachedImages = [];
+  renderPreviews();
+  videoNote.style.display = 'none';
+  renderHistory();
+}
+
+input.addEventListener('keydown', (e) => { if (e.key === 'Enter') ask(); });
+</script>
+</body>
+</html>
